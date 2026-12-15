@@ -88,7 +88,7 @@ def _fallback_sites():
             if not fn.endswith(".py"):
                 continue
             path = os.path.join(root, fn)
-            rel = os.path.relpath(path, ROOT)
+            rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
             try:
                 tree = ast.parse(open(path, encoding="utf-8").read())
             except SyntaxError:                  # pragma: no cover

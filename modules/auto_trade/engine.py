@@ -312,7 +312,7 @@ def format_exit_levels(buy_price, sl_rate=None, label=None, ts=None,
         return ""
 
     parts = []
-    if sl_rate is not None and sl_rate != 0:
+    if sl_rate is not None and (sl_rate != 0 or label in ('본전', '이익보호')):
         parts.append(f"{label or '손절'}:{sl_rate:+.1f}%({_p(buy_price * (1 + sl_rate / 100))})")
 
     act = cb = None

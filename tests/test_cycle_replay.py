@@ -53,8 +53,10 @@ def test_재생_기록_만들기(tmp_path):
 
 def _fresh(tmp_path_factory, scenario):
     out = tmp_path_factory.mktemp(f"replay_{scenario}") / "trace.json"
+    # Windows MSVC CRT 는 IANA 이름('Asia/Seoul')을 해석하지 못해 UTC+0 으로 떨어지므로 POSIX 형식('KST-9')을 쓴다.
+    kst_tz = "KST-9" if sys.platform == "win32" else "Asia/Seoul"
     env = dict(os.environ, **{_OUT_ENV: str(out), _SCENARIO_ENV: scenario,
-                              "TZ": "Asia/Seoul"})     # 운용 기기와 같은 KST 전제(위 [시간대])
+                              "TZ": kst_tz})           # 운용 기기와 같은 KST 전제(위 [시간대])
     res = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "addopts=",
                           f"{os.path.relpath(__file__, _ROOT)}::test_재생_기록_만들기"],
                          cwd=_ROOT, env=env, capture_output=True, text=True, timeout=300)

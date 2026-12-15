@@ -58,7 +58,9 @@ def _uv_python(ver):
 _COMPILE_ALL = (
     "import sys\n"
     "bad=[]\n"
-    "for p in sys.argv[1:]:\n"
+    "for line in sys.stdin.read().splitlines():\n"
+    "    p = line.strip()\n"
+    "    if not p: continue\n"
     "    try: compile(open(p,encoding='utf-8').read(), p, 'exec')\n"
     "    except SyntaxError as e: bad.append(f'{p}:{e.lineno} {e.msg}')\n"
     "print('\\n'.join(bad)); sys.exit(1 if bad else 0)\n"
@@ -74,7 +76,10 @@ def test_every_source_compiles_on_the_minimum_python():
         py = _uv_python(MIN_STR)
         if not py:
             pytest.skip(f"uv 의 Python {MIN_STR} 없음 — `uv python install {MIN_STR}` 뒤에 돈다")
-    res = subprocess.run([py, "-c", _COMPILE_ALL, *files], capture_output=True, text=True, timeout=300)
+    # Windows CreateProcess 명령줄 길이 제한(32KB)을 피하기 위해 파일 목록은 stdin 으로 넘긴다.
+    res = subprocess.run([py, "-c", _COMPILE_ALL],
+                         input="\n".join(files), capture_output=True, text=True,
+                         encoding="utf-8", timeout=300)
     assert res.returncode == 0, f"Python {MIN_STR} 컴파일 실패:\n{res.stdout}{res.stderr[-500:]}"
 
 
