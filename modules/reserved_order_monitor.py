@@ -187,11 +187,12 @@ class ReservedOrderMonitor:
             lines.append(f"· 예약 {'매수' if o.get('order_type') == 'buy' else '매도'} 취소: "
                          f"{o.get('condition_type')} "
                          f"{float(o.get('target_price') or 0):,.0f} / {o.get('qty')}주")
-            db_manager.db.insert_trade(
-                f"{'매수' if o.get('order_type') == 'buy' else '매도'}취소(예약)",
-                code, name, o.get('qty'), o.get('order_price', 0),
-                f"RES_CORP_{o.get('id')}", order_status="취소",
-                reason=f"권리 조정({reason})으로 예약 자동 취소")
+            with utils.AccountContext(o.get('cano')):
+                db_manager.db.insert_trade(
+                    f"{'매수' if o.get('order_type') == 'buy' else '매도'}취소(예약)",
+                    code, name, o.get('qty'), o.get('order_price', 0),
+                    f"RES_CORP_{o.get('id')}", order_status="취소",
+                    reason=f"권리 조정({reason})으로 예약 자동 취소")
         lines.append("→ 조정 후 가격 기준으로 다시 설정해 주세요.")
 
         logger.warning(f"[Reserve] 권리 조정 {code} ratio={ratio:.4f} 취소 {len(canceled)}건")
@@ -318,11 +319,12 @@ class ReservedOrderMonitor:
                 
                     # [추가] 만료(취소) 내역 거래내역에 기록
                     t_type = f"{'매수' if order['order_type'] == 'buy' else '매도'}취소(예약)"
-                    db_manager.db.insert_trade(
-                        t_type, order['code'], order['name'], order['qty'], 
-                        order.get('order_price', 0), f"RES_EXP_{order['id']}", 
-                        order_status="취소", reason="유효 기간 만료로 인한 예약 자동 취소"
-                    )
+                    with utils.AccountContext(order.get('cano')):
+                        db_manager.db.insert_trade(
+                            t_type, order['code'], order['name'], order['qty'], 
+                            order.get('order_price', 0), f"RES_EXP_{order['id']}", 
+                            order_status="취소", reason="유효 기간 만료로 인한 예약 자동 취소"
+                        )
                     continue
 
                 # [수정] 장 마감 시간대 API 자원 최적화.
@@ -487,7 +489,8 @@ class ReservedOrderMonitor:
         if not cached:
             return None, None
         df = cached['df'].copy()
-        df.iloc[-1, df.columns.get_loc('close')] = curr_price
+        df['close'] = df['close'].astype(float)
+        df.iloc[-1, df.columns.get_loc('close')] = float(curr_price)
         ind = indicators.calculate_indicators(df)
         return df, ind
 
@@ -937,10 +940,11 @@ class ReservedOrderMonitor:
                 rec_price = 0.0
             if rec_price <= 0:
                 rec_price = order_price
-            db_manager.db.insert_trade(
-                t_type, order['code'], order['name'], order_qty,
-                rec_price, odno, snapshot=snapshot, reason=f"예약발동: {reason}"
-            )
+            with utils.AccountContext(order.get('cano')):
+                db_manager.db.insert_trade(
+                    t_type, order['code'], order['name'], order_qty,
+                    rec_price, odno, snapshot=snapshot, reason=f"예약발동: {reason}"
+                )
             
             # [추가] 미체결 추적 및 모의투자 체결 보정을 위해 OrderManager에 등록
             from modules import auto_trade
@@ -971,11 +975,12 @@ class ReservedOrderMonitor:
                 api.send_telegram_message(f"🗑️ [예약 일괄 취소]\n종목: {co['name']}({co['code']})\n사유: 동일 종목의 다른 예약 매매 발동으로 인한 일괄 자동 취소\n조건: {cond_str} ({t_type})")
                 
                 # [추가] 일괄 취소 내역 거래내역에 기록
-                db_manager.db.insert_trade(
-                    f"{t_type}취소(예약)", co['code'], co['name'], co['qty'], 
-                    co.get('order_price', 0), f"RES_CAN_{co['id']}", 
-                    order_status="취소", reason=f"일괄 자동 취소 (조건: {cond_str})"
-                )
+                with utils.AccountContext(co.get('cano') or order.get('cano')):
+                    db_manager.db.insert_trade(
+                        f"{t_type}취소(예약)", co['code'], co['name'], co['qty'], 
+                        co.get('order_price', 0), f"RES_CAN_{co['id']}", 
+                        order_status="취소", reason=f"일괄 자동 취소 (조건: {cond_str})"
+                    )
                 
         else:
             fail_msg = res.get('msg1', '알 수 없는 오류')

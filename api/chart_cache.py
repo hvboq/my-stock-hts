@@ -513,6 +513,10 @@ def _get_cached_chart(code, is_overseas, is_index, fetch_func, realtime_overlay=
                         # 현재가 API가 시가/거래량을 안 주는 경우(토스 등)는 캐시된 당일 봉 값을 보존(0 덮어쓰기 방지)
                         if open_p <= 0: open_p = float(df.iloc[-1]['open'])
                         if vol <= 0: vol = float(df.iloc[-1]['volume'])
+                        # pandas 3: int64 OHLCV 열에 float 값을 넣으면 TypeError — 대입 전 실수로 맞춘다.
+                        for _col in ('open', 'high', 'low', 'close', 'volume'):
+                            if _col in df.columns and pd.api.types.is_integer_dtype(df[_col].dtype):
+                                df[_col] = df[_col].astype(float)
                         df.loc[df.index[-1], ['open', 'high', 'low', 'close', 'volume']] = [open_p, high_p, low_p, curr, vol]
                     else:
                         # [Fix] 국내 지수는 NXT 연장거래가 없어 09:00 개장 전 현재가 = 전일 종가다.

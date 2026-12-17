@@ -1083,6 +1083,7 @@ class KisRealtimeFeed(RealtimeFeed):
                 await asyncio.sleep(backoff)
                 continue
             label = "실전"
+            had_error = False
             try:
                 async with websockets.connect(self._ws_uri(), ping_interval=None, max_size=None) as ws:
                     logger.info(f"[WS] 연결 성공 ({self._ws_uri()}, {label})")
@@ -1109,10 +1110,20 @@ class KisRealtimeFeed(RealtimeFeed):
                         watcher.cancel()
                 logger.info("[WS] 연결 종료")
             except Exception as e:
+                had_error = True
                 logger.info(f"[WS] 연결 오류(재연결 {backoff}s 후 시도): {e}")
+            finally:
+                # 끊긴 뒤에도 캐시가 남아 있으면 TTL(3초) 안의 낡은 시세를 신선한 값으로 읽는다.
+                # 연결이 없으면 REST 로 폴백하도록 캐시·구독 상태를 비운다(TossWsFeed 와 동일 규칙).
+                self._subscribed = set()
+                self._exec_subscribed = False
+                self._aes_key = self._aes_iv = None
+                with self._cache_lock:
+                    self._price.clear()
+                    self._ask.clear()
             if self._stop.is_set():
                 break
-            await asyncio.sleep(1)
+            await asyncio.sleep(backoff if had_error else 1)
 
     def _warn_if_orderbook_inert(self):
         """호가 구독을 켜 뒀는데 실제로 0건이면 한 번 알린다.
@@ -1207,6 +1218,10 @@ class KisRealtimeFeed(RealtimeFeed):
         try:
             if not msg:
                 return
+            if isinstance(msg, bytes):
+                msg = msg.decode('utf-8', 'ignore')
+                if not msg:
+                    return
             if msg[0] in '{[':
                 # 제어/PINGPONG (JSON)
                 data = json.loads(msg)

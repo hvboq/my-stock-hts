@@ -418,7 +418,7 @@ class ConclusionMonitor:
                     # [추가] 대기 중인 미체결 주문이 있는지 확인 (해외주식 장외 시간 대응)
                     has_pending_orders = False
                     try:
-                        trader_cls = globals().get('AutoTrader')
+                        trader_cls = getattr(_pkg(), 'AutoTrader', None)
                         if trader_cls:
                             trader = trader_cls()
                             if trader.order_manager.pending_orders:
@@ -598,8 +598,9 @@ class ConclusionMonitor:
                 try:
                     # [최적화] retries=0 설정: 모니터링 루프가 주기적으로 돌기 때문에
                     # API 내부에서 blocking 재시도를 하지 않고 즉시 실패 처리(Fail Fast)하여 다음 주기로 넘김
-                    data = api.get_today_history(cano, acnt, retries=0)
-                    ovrs_data = api.get_overseas_today_history(cano, acnt, retries=0)
+                    with utils.AccountContext(cano):
+                        data = api.get_today_history(cano, acnt, retries=0)
+                        ovrs_data = api.get_overseas_today_history(cano, acnt, retries=0)
                     
                     if data.get('msg_cd') == 'EGW00201' or ovrs_data.get('msg_cd') == 'EGW00201':
                         rate_limit_hit = True
@@ -753,9 +754,8 @@ class ConclusionMonitor:
                                             msg = f"⚠️ [{t_type} {cancel_title} 감지] {name}({code})\n취소 수량: {new_cncl_qty}주 / 단가: {price_str}\n주문번호: {utils.format_order_no(odno)}\n사유: 앱(MTS)/HTS 외부 취소 또는 사후 강제 취소"
                                             with utils.AccountContext(cano):
                                                 api.send_telegram_message(msg)
-                                            
-                                            # 외부 취소 이력 DB 등록
-                                            db_manager.db.insert_trade(f"{t_type}취소(외부)", code, name, new_cncl_qty, price_val, f"EXT_CAN_{odno}_{tot_cncl_qty}", org_odno=odno, reason=f"외부/사후 취소 감지 ({cancel_title})", order_status="취소")
+                                                # 외부 취소 이력 DB 등록 (해당 계좌 컨텍스트 유지)
+                                                db_manager.db.insert_trade(f"{t_type}취소(외부)", code, name, new_cncl_qty, price_val, f"EXT_CAN_{odno}_{tot_cncl_qty}", org_odno=odno, reason=f"외부/사후 취소 감지 ({cancel_title})", order_status="취소")
                                     else:
                                         if config.FILE_DEBUG_LEVEL == "DEBUG":
                                             logger.debug(f"[Init] 취소 내역 동기화: {name} {tot_cncl_qty}주 (ODNO: {odno})")
@@ -903,7 +903,7 @@ class ConclusionMonitor:
                                         try:
                                             found_record = None
                                             # 1. AutoTrader 메모리 검색 (클래스가 정의된 경우)
-                                            trader_cls = globals().get('AutoTrader')
+                                            trader_cls = getattr(_pkg(), 'AutoTrader', None)
                                             if trader_cls:
                                                 trader = trader_cls()
                                                 for record in reversed(trader.trade_records):
@@ -937,8 +937,6 @@ class ConclusionMonitor:
                                         # [추가] 현재가 및 등락률 조회 (알림용)
                                         cur_info = ""
                                         try:
-                                            # 체결 확인은 주로 국내 주식 대상
-                                            cp_data = api.get_current_price_data(code, is_overseas=False)
                                             cp_data = api.get_current_price_data(code, is_overseas=is_overseas_trade)
                                             if cp_data.get('rt_cd') == '0':
                                                 if is_overseas_trade:
@@ -1123,7 +1121,8 @@ class ConclusionMonitor:
                                         #  [2026-09-14] 체결 행에도 매입가를 남긴다 — 거래 히스토리가 총차익
                                         #   (매입가·체결가·수량)을 그 자리에서 계산해 보이기 때문이다.
                                         #   외부·예약 매도는 위에서 원장 평단(_bp)을 구해 두었다.
-                                        db_manager.db.insert_trade(db_type_name, code, name, tot_ccld_qty, fill_price, odno, order_status="체결", reason=reason_to_save, custom_time=trade_time_str, profit_amt=profit_amt, profit_rate=profit_rate, score=score, stop_loss_rate=stop_loss_rate, buy_price=_bp, cost_amt=_cost_amt)
+                                        with utils.AccountContext(cano):
+                                            db_manager.db.insert_trade(db_type_name, code, name, tot_ccld_qty, fill_price, odno, order_status="체결", reason=reason_to_save, custom_time=trade_time_str, profit_amt=profit_amt, profit_rate=profit_rate, score=score, stop_loss_rate=stop_loss_rate, buy_price=_bp, cost_amt=_cost_amt)
 
                                         # [추가] 매매일지 웹서버로 즉시 전송을 깨운다.
                                         #  적재 자체는 insert_trade 가 같은 트랜잭션에서 끝냈으므로
@@ -1335,21 +1334,23 @@ class ConclusionMonitor:
             #  [Fix 2026-09-06] 종전에는 실패해도 exists_check 가 False 로 남아 **적었다** —
             #   중복 체결 행이다. 모르면 적지 않고 다음 주기에 다시 본다(이 경로는 매 주기
             #   같은 내역을 다시 훑는다).
-            exists_check = True
+            #  [Fix] 조회 실패(None)를 '이미 존재'(True)와 구분한다 — True 로 뭉뚱그리면
+            #   아래 else 가 success_db=True 로 오판해 DB 적재 없이 주문을 FILLED 로 닫는다.
+            exists_check = None
             try:
                 # 큐를 통해 순차 처리되므로 별도의 락이나 재시도 불필요
                 today = datetime.now().strftime('%Y-%m-%d')
-                exists_check = (db_manager.db.check_trade_exists(odno, "체결", on_date=today)
-                                or db_manager.db.check_trade_exists(odno, "체결(추정)", on_date=today))
+                exists_check = bool(db_manager.db.check_trade_exists(odno, "체결", on_date=today)
+                                    or db_manager.db.check_trade_exists(odno, "체결(추정)", on_date=today))
                 if config.FILE_DEBUG_LEVEL == "DEBUG":
                     logger.debug(f"[ORDER_DEBUG] 체결 내역 존재 여부: {exists_check}")
             except Exception as e:
                 logger.error(f"[ORDER_DEBUG] check_trade_exists 오류 — 이번 주기 기록을 "
                              f"미룹니다({odno}): {e}", exc_info=True)
 
-            if not exists_check:
+            if exists_check is False:
                 # [수정] 큐 시스템 적용으로 단순 호출로 변경
-                db_manager.db.insert_trade(
+                inserted = db_manager.db.insert_trade(
                     type_str, code, name, qty, price, odno,
                     order_status=("체결" if ws_confirmed else "체결(추정)"),
                     reason=reason_to_save,
@@ -1362,8 +1363,10 @@ class ConclusionMonitor:
                     buy_price=api.safe_float(trade.get('buy_price'), default=0.0),
                     stop_loss_rate=api.safe_float(trade.get('stop_loss_rate'), default=0.0)
                 )
-                success_db = True
-                if config.FILE_DEBUG_LEVEL == "DEBUG":
+                success_db = (inserted is not False)
+                if not success_db:
+                    logger.error(f"[ORDER_DEBUG] insert_trade 실패 — 다음 주기 재시도({odno})")
+                if success_db and config.FILE_DEBUG_LEVEL == "DEBUG":
                     logger.debug(f"[ORDER_DEBUG] insert_trade 성공")
 
                 # [체결가 파리티] 원 '접수' 행의 단가도 체결가로 갱신한다 — 실체결 경로가
@@ -1373,94 +1376,93 @@ class ConclusionMonitor:
                 #  낸 주문은 접수 단가가 남아, 관찰모드에서만 리포트의 단가·매매금액이
                 #  주문가로 굳었다(가상 브로커는 슬리피지를 얹어 체결하므로 항상 어긋난다).
                 #  손익은 체결 행에서 병합되므로 단가만 어긋나 더 눈에 띄지 않았다.
-                if price > 0:
+                if success_db and price > 0:
                     #  바로 위 insert_trade 가 today 로 적은 그 날 안에서만 고친다 —
                     #  가상 주문번호도 실계좌 기록과 한 테이블을 공유한다.
                     db_manager.db.update_trade(odno, price=price, on_date=today)
 
                 # 3. 알림 발송 (상세 정보 포함)
-                try:
-                    type_name = "매수" if "buy" in type_str.lower() or "매수" in type_str else "매도"
-                    
-                    # 개별 룰 조회
-                    custom_rules = db_manager.db.get_all_stock_strategies()
-                    rules_map = {r['code']: r for r in custom_rules}
-                    rule = rules_map.get(code)
-                    
-                    if ws_confirmed:
-                        title_tag = f"[{type_name} 체결]" if type_name else "[체결 알림]"
-                    else:
-                        title_tag = f"[{type_name} 체결(추정)]" if type_name else "[체결 알림(추정)]"
-                    rule_info = ""
-                    if rule:
-                        title_tag += " [개별]"
-                        rule_info = f"\n🔧 [개별 룰] 익절 +{rule['take_profit']}% / 손절 {rule['stop_loss']}%"
-                        if rule.get('ts_activation'):
-                            rule_info += f" / TS +{rule['ts_activation']}%(-{rule['ts_callback']}%)"
-                    
-                    # 현재가 정보
-                    cur_info = ""
+                if success_db:
                     try:
-                        cp_data = api.get_current_price_data(code, is_overseas=False)
-                        if cp_data.get('rt_cd') == '0':
-                            curr = float(cp_data['output']['stck_prpr'])
-                            cur_info = f"\n현재가: {int(curr):,}원{_rate_suffix(cp_data['output'])}"
-                    except Exception: pass
-
-                    # 전략 지표 (스냅샷 활용)
-                    strategy_info = ""
-                    if trade.get('snapshot'):
+                        type_name = "매수" if "buy" in type_str.lower() or "매수" in type_str else "매도"
+                        
+                        # 개별 룰 조회
+                        custom_rules = db_manager.db.get_all_stock_strategies()
+                        rules_map = {r['code']: r for r in custom_rules}
+                        rule = rules_map.get(code)
+                        
+                        if ws_confirmed:
+                            title_tag = f"[{type_name} 체결]" if type_name else "[체결 알림]"
+                        else:
+                            title_tag = f"[{type_name} 체결(추정)]" if type_name else "[체결 알림(추정)]"
+                        rule_info = ""
+                        if rule:
+                            title_tag += " [개별]"
+                            rule_info = f"\n🔧 [개별 룰] 익절 +{rule['take_profit']}% / 손절 {rule['stop_loss']}%"
+                            if rule.get('ts_activation'):
+                                rule_info += f" / TS +{rule['ts_activation']}%(-{rule['ts_callback']}%)"
+                        
+                        # 현재가 정보
+                        cur_info = ""
                         try:
-                            snap = json.loads(trade['snapshot'])
-                            if 'indicators' in snap:
-                                ind = snap['indicators']
-                                score = trade.get('strategy_score', 0)
-                                rsi_str = f"{ind.get('rsi', 0):.1f}"
-                                adx_str = f"{ind.get('adx', 0):.1f}"
-                                cci_str = f"{ind.get('cci', 0):.1f}"
-                                strategy_info = f"\n\n📊 [전략 지표(진입시점)]\n점수: {score}점\nRSI: {rsi_str} / ADX: {adx_str} / CCI: {cci_str}"
+                            cp_data = api.get_current_price_data(code, is_overseas=False)
+                            if cp_data.get('rt_cd') == '0':
+                                curr = float(cp_data['output']['stck_prpr'])
+                                cur_info = f"\n현재가: {int(curr):,}원{_rate_suffix(cp_data['output'])}"
                         except Exception: pass
+
+                        # 전략 지표 (스냅샷 활용)
+                        strategy_info = ""
+                        if trade.get('snapshot'):
+                            try:
+                                snap = json.loads(trade['snapshot'])
+                                if 'indicators' in snap:
+                                    ind = snap['indicators']
+                                    score = trade.get('strategy_score', 0)
+                                    rsi_str = f"{ind.get('rsi', 0):.1f}"
+                                    adx_str = f"{ind.get('adx', 0):.1f}"
+                                    cci_str = f"{ind.get('cci', 0):.1f}"
+                                    strategy_info = f"\n\n📊 [전략 지표(진입시점)]\n점수: {score}점\nRSI: {rsi_str} / ADX: {adx_str} / CCI: {cci_str}"
+                            except Exception: pass
+                                    
+                        if strategy_info:
+                            strategy_info += cur_info
+                            cur_info = ""
+                        elif cur_info:
+                            strategy_info = f"\n\n📊 [현재 시장 데이터]{cur_info}"
+                            cur_info = ""
+
+                        exec_amt = int(price * qty)
+                        price_fmt = f"{price:,.0f}원" if price > 0 else "시장가"
+                        price_suffix = "(체결가)" if ws_confirmed else "(추정체결가)"
+                        amt_fmt = f"{exec_amt:,}원" if exec_amt > 0 else "-"
+
+                        original_reason = trade.get('reason', reason)
+                        profit_msg = ""
+                        if type_name == "매도":
+                            if trade.get('profit_amt') is not None or api.safe_float(trade.get('buy_price'), default=0.0) > 0:
+                                profit_msg = f"\n손익: {int(profit_amt):+,}원 ({float(profit_rate):+.2f}%)"
                                 
-                    if strategy_info:
-                        strategy_info += cur_info
-                        cur_info = ""
-                    elif cur_info:
-                        strategy_info = f"\n\n📊 [현재 시장 데이터]{cur_info}"
-                        cur_info = ""
+                        msg = f"✅ {title_tag} {name}({code})\n수량: {qty}주\n단가: {price_fmt}{price_suffix}\n금액: {amt_fmt}\n주문번호: {utils.format_order_no(odno)}{profit_msg}\n사유: {original_reason}{cur_info}{strategy_info}{rule_info}"
+                        api.send_telegram_message(msg)
+                        mode_label = "가상투자" if getattr(config.session, 'is_paper', False) else "모의투자"
+                        logger.info(f"[Monitor] {mode_label} 체결 확인{'(확정)' if ws_confirmed else '(추정)'}: {name} {qty}주 ({reason})")
 
-                    exec_amt = int(price * qty)
-                    price_fmt = f"{price:,.0f}원" if price > 0 else "시장가"
-                    price_suffix = "(체결가)" if ws_confirmed else "(추정체결가)"
-                    amt_fmt = f"{exec_amt:,}원" if exec_amt > 0 else "-"
-
-                    original_reason = trade.get('reason', reason)
-                    profit_msg = ""
-                    if type_name == "매도":
-                        p_amt = trade.get('profit_amt')
-                        p_rate = trade.get('profit_rate')
-                        if p_amt is not None and p_rate is not None:
-                            profit_msg = f"\n손익: {int(p_amt):+,}원 ({float(p_rate):+.2f}%)"
-                            
-                    msg = f"✅ {title_tag} {name}({code})\n수량: {qty}주\n단가: {price_fmt}{price_suffix}\n금액: {amt_fmt}\n주문번호: {utils.format_order_no(odno)}{profit_msg}\n사유: {original_reason}{cur_info}{strategy_info}{rule_info}"
-                    api.send_telegram_message(msg)
-                    mode_label = "가상투자" if getattr(config.session, 'is_paper', False) else "모의투자"
-                    logger.info(f"[Monitor] {mode_label} 체결 확인{'(확정)' if ws_confirmed else '(추정)'}: {name} {qty}주 ({reason})")
-
-                    # [추가] 수동 매수 체결 시 트레이딩 제한 종목 자동 등록.
-                    #  트레이딩 RUNNING 중 사용자가 수동 매수하면 이 백그라운드
-                    #  모니터가 체결을 먼저 잡으므로 여기서도 등록해야 한다.
-                    #  [중요] 시스템 주문 판정은 거래 기록의 '(AUTO)' 표기로 한다 —
-                    #  ODNO 세트는 메모리라 재기동 후 백필 경로에서 전부 '수동'으로
-                    #  오판되고, 자동매매가 자기가 산 종목을 스스로 제한해 버린다.
-                    if type_name == "매수" and not is_system_trade(type_str, odno):
-                        try:
-                            r_cano, r_acnt = _get_trade_account()
-                            add_restricted_stock(code, name, "수동매매", is_overseas=is_overseas, cano=r_cano, acnt=r_acnt, account_type=_current_account_type(r_cano, r_acnt))
-                        except Exception as e:
-                            logger.error(f"수동 매수 제한 종목 등록 오류: {e}")
-                except Exception as e:
-                    logger.error(f"알림 전송 실패: {e}")
-            else:
+                        # [추가] 수동 매수 체결 시 트레이딩 제한 종목 자동 등록.
+                        #  트레이딩 RUNNING 중 사용자가 수동 매수하면 이 백그라운드
+                        #  모니터가 체결을 먼저 잡으므로 여기서도 등록해야 한다.
+                        #  [중요] 시스템 주문 판정은 거래 기록의 '(AUTO)' 표기로 한다 —
+                        #  ODNO 세트는 메모리라 재기동 후 백필 경로에서 전부 '수동'으로
+                        #  오판되고, 자동매매가 자기가 산 종목을 스스로 제한해 버린다.
+                        if type_name == "매수" and not is_system_trade(type_str, odno):
+                            try:
+                                r_cano, r_acnt = _get_trade_account()
+                                add_restricted_stock(code, name, "수동매매", is_overseas=is_overseas, cano=r_cano, acnt=r_acnt, account_type=_current_account_type(r_cano, r_acnt))
+                            except Exception as e:
+                                logger.error(f"수동 매수 제한 종목 등록 오류: {e}")
+                    except Exception as e:
+                        logger.error(f"알림 전송 실패: {e}")
+            elif exists_check is True:
                 logger.debug(f"[ORDER_DEBUG] 모의투자 체결 DB 저장 스킵 (이미 체결/체결추정 존재): {odno}")
                 success_db = True # 이미 존재하면 성공으로 간주
 
@@ -1468,7 +1470,12 @@ class ConclusionMonitor:
             if success_db:
                 logger.debug(f"[ORDER_DEBUG] 메모리 상태 업데이트(FILLED): {odno}")
                 trader.update_order_status(code, odno, OrderStatus.FILLED)
+            else:
+                with self._lock:
+                    self.processed_sim_fills.discard(odno)
         except Exception as e:
+            with self._lock:
+                self.processed_sim_fills.discard(odno)
             logger.error(f"[Monitor] 체결 처리 핸들러 오류: {e}", exc_info=True)
 
     def _send_trading_autopsy(self, code, name, sell_trade):

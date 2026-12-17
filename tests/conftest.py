@@ -388,7 +388,9 @@ def isolate_session_state():
     snapshot = dict(config.session.__dict__)
     auto_flag = getattr(_ctx.trade_context, 'use_auto_account', False)
     yield
-    config.session.__dict__.clear()
+    # 새로 생긴 이름은 지우지 않는다 — monkeypatch.undo() 가 이 픽스처보다 나중에 delattr 로
+    # 거두므로 먼저 clear() 하면 pytest 9.2+ 에서 AttributeError 로 undo 가 중단돼 다른
+    # autouse 픽스처(paper_broker_market_open·us_session_not_closed)까지 누수된다(isolate_config_values 와 동일).
     config.session.__dict__.update(snapshot)
     _ctx.trade_context.use_auto_account = auto_flag
 

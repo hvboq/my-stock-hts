@@ -1133,9 +1133,9 @@ class TraderSellingMixin:
                             
                         # [Fix] 앵커(트레일링 최고가·반익절 기록) 정리는 체결 확정(FILLED) 시점으로 유예.
                         #  접수 시점에 지우면 미체결 취소 시 포지션은 남는데 앵커만 현재가로 리셋되어
-                        #  샹들리에 TS 감시가 느슨해지는 문제가 있었다 (정리는 OrderManager.update_order_status에서 수행)
-                        with self.order_manager._lock:
-                            self.order_manager.sell_cleanup_odnos[str(odno)] = code
+                        #  샹들리에 TS 감시가 느슨해지는 문제가 있었다 (정리는 OrderManager.update_order_status에서 수행).
+                        #  send_order 반환 전에 이미 체결된 경합은 defer_sell_cleanup 이 즉시 정리한다.
+                        self.order_manager.defer_sell_cleanup(code, odno)
                             
                     # [추가] 매수 로직(상관관계 분석 등)에서 이미 매도한 종목을 보유 중인 것으로 오인하지 않도록 메모리 잔고 즉시 차감
                     try:

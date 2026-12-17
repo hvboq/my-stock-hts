@@ -110,9 +110,9 @@ def format_holdings_block(valid_holdings, title="보유 종목 현황", name_dec
                 auto_str = " 수동" if res.get('unmanaged') else " 자동"
             state_str = f"\n   상태: {emoji} {state_val}{score_str}{auto_str}"
             
-            # 손절가
+            # 손절가 (0% BEP 손절도 표시한다 — exit_rules·format_exit_levels 와 같은 규칙)
             sl_rate = res.get('applied_sl_rate')
-            if sl_rate is not None and sl_rate != 0 and buy_price > 0:
+            if sl_rate is not None and (sl_rate != 0 or res.get('is_bep_applied')) and buy_price > 0:
                 if res.get('is_bep_applied'):
                     label = "BEP"
                 elif res.get('is_atr_stop'):

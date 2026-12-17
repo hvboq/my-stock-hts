@@ -158,7 +158,7 @@ def sync_today_trades():
     
     # 조회 대상 계좌 목록
     accounts = []
-    if config.session.cano and config.session.acnt_prdt_cd:
+    if config.session.cano and (config.session.acnt_prdt_cd or config.session.is_toss):
         accounts.append({"cano": config.session.cano, "acnt": config.session.acnt_prdt_cd, "type": "MAIN"})
     
     if config.session.auto_cano and config.session.auto_acnt_prdt_cd:
@@ -331,15 +331,16 @@ def sync_today_trades():
                                                     logger.debug(f"[Account] {odno} 외부 매도 손익 계산 실패: {_pe}")
                                                     _bp = 0.0
                                     
-                                        db_manager.db.insert_trade(
-                                            type_str, item.get('pdno'), item.get('prdt_name') or item.get('ovrs_item_name') or item.get('item_nm'), 
-                                            tot_qty, avg_price, odno, 
-                                            order_status="체결", custom_time=trade_time,
-                                            reason=reason_to_save,
-                                            profit_amt=profit_amt, profit_rate=profit_rate, score=score,
-                                            stop_loss_rate=stop_loss_rate,
-                                            buy_price=_bp, cost_amt=_cost_amt
-                                        )
+                                        with utils.AccountContext(cano):
+                                            db_manager.db.insert_trade(
+                                                type_str, item.get('pdno'), item.get('prdt_name') or item.get('ovrs_item_name') or item.get('item_nm'), 
+                                                tot_qty, avg_price, odno, 
+                                                order_status="체결", custom_time=trade_time,
+                                                reason=reason_to_save,
+                                                profit_amt=profit_amt, profit_rate=profit_rate, score=score,
+                                                stop_loss_rate=stop_loss_rate,
+                                                buy_price=_bp, cost_amt=_cost_amt
+                                            )
                                         # [추가] 시장가 주문 등의 경우를 위해 원 주문(접수)의 단가도 체결가로 업데이트
                                         # [수정] 원본 주문 보존을 위해 업데이트 제거
                                         # db_manager.db.update_trade(odno, price=avg_price)
