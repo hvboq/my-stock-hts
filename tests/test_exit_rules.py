@@ -160,3 +160,41 @@ def test_remaining_rule_differences_do_not_bite_on_default_backtest(monkeypatch)
     pbt.run_portfolio(dfs, status, dates, initial_capital=10_000_000, slots=4)
     assert cnt["calls"] > 200, "보유 판정이 거의 없다 — 표본이 무의미해졌다"
     assert cnt["differ"] == 0, cnt
+
+
+def test_bep_stop_at_zero_percent_still_fires_and_does_not_disable_stop_loss():
+    """BREAK_EVEN_STOP_RATE=0.0(문자 그대로 본전)으로 상향돼도 가격 손절이 꺼지지 않는다.
+
+    종전 `if sl_rate != 0` 가드는 0.0% BEP 를 '손절 미사용' 센티널과 혼동해,
+    본전 청산이 발동한 포지션이 -50% 까지 급락해도 손절이 전혀 나가지 않았다.
+    """
+    r = dataclasses.replace(RULES, bep_use=True, bep_activation=5.0, bep_stop=0.0,
+                            use_time_stop=False)
+    # 고점 +6%(BEP 발동, TS +10% 미발동) 후 본전(0.0%) 및 급락(-50%) 모두 BEP_STOP 이어야 한다.
+    d_zero = ev(r, price=100.0, profit_rate=0.0, high=106.0, has_bars=False)
+    assert d_zero.sell and d_zero.code == xr.BEP_STOP and d_zero.is_bep and d_zero.applied_sl_rate == 0.0
+
+    d_crash = ev(r, price=50.0, profit_rate=-50.0, high=106.0, has_bars=False)
+    assert d_crash.sell and d_crash.code == xr.BEP_STOP and d_crash.is_bep
+
+    # 백테스트 lot 경로(bep_preset=True, sl_rate=0.0)도 동일하다.
+    d_preset = ev(dataclasses.replace(RULES, use_time_stop=False),
+                  price=95.0, profit_rate=-5.0, high=106.0,
+                  sl_rate=0.0, bep_preset=True, has_bars=False)
+    assert d_preset.sell and d_preset.code == xr.BEP_STOP and d_preset.is_bep
+
+    # 반면 BEP·이익보호가 꺼진 상태에서 sl_rate=0.0 은 종전대로 '손절 미사용'이다.
+    d_disabled = ev(dataclasses.replace(RULES, use_time_stop=False),
+                    price=50.0, profit_rate=-50.0, high=100.0,
+                    sl_rate=0.0, bep_preset=False, has_bars=False)
+    assert not d_disabled.sell and d_disabled.code is None
+
+
+def test_format_exit_levels_displays_zero_percent_bep_stop():
+    """본전 청산 손절선이 0.0% 일 때도 청산선 표기에서 빠지지 않는다."""
+    from modules.auto_trade.engine import format_exit_levels
+
+    s = format_exit_levels(10000, sl_rate=0.0, label="본전")
+    assert "본전:+0.0%(10,000)" in s
+    # 기본 손절(label='손절') 0.0% 는 종전대로 미사용이라 출력하지 않는다.
+    assert format_exit_levels(10000, sl_rate=0.0, label="손절") == ""

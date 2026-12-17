@@ -158,7 +158,7 @@ def test_nothing_else_reads_the_processing_state():
     # 쓰기 한 곳뿐이어야 한다 — 상태를 PROCESSING 으로 바꾸는 그 줄.
     assert len(hits) == 1, f"PROCESSING 을 다루는 자리가 늘었다: {hits}"
     rel, _, line = hits[0]
-    assert rel == "modules/reserved_order_monitor.py", rel
+    assert rel.replace("\\", "/") == "modules/reserved_order_monitor.py", rel
     assert "update_reserved_order_status" in line, line
     # 조회 대상에 들어가면 발주 구간이 재진입 가능해진다(= 이중 주문).
     assert "SELECT" not in line.upper(), line

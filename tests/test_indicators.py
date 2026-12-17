@@ -172,3 +172,44 @@ def test_중간_봉_결측은_종전대로_계산한다():
     out = indicators.calculate_indicators(mid)
     assert out['rsi'] is not None
     assert out['atr'] > 0
+
+
+def test_apply_realtime_price_preserves_tz_aware_date_column():
+    """tz-aware date 컬럼(Asia/Seoul)에 당일 봉을 추가해도 시간대가 유지되어 sort_values 가 깨지지 않는다."""
+    df = pd.DataFrame({
+        'date': pd.to_datetime(['2026-12-13', '2026-12-14']).tz_localize('Asia/Seoul'),
+        'open': [100.0, 101.0], 'high': [105.0, 106.0], 'low': [99.0, 100.0],
+        'close': [102.0, 103.0], 'volume': [1000, 1100],
+    })
+    out = indicators.apply_realtime_price(df, 104.5, market_date='20261215')
+    assert len(out) == 3
+    sorted_out = out.sort_values('date')
+    assert sorted_out.iloc[-1]['close'] == 104.5
+    assert sorted_out.iloc[-1]['date'].tz is not None
+
+
+def test_apply_realtime_price_appends_on_datetime_index():
+    """DatetimeIndex 등 비정수 인덱스 프레임에도 당일 봉 추가가 TypeError 없이 동작한다."""
+    df = pd.DataFrame({
+        'date': ['20261213', '20261214'],
+        'open': [100.0, 101.0], 'high': [105.0, 106.0], 'low': [99.0, 100.0],
+        'close': [102.0, 103.0], 'volume': [1000, 1100],
+    }, index=pd.to_datetime(['2026-12-13', '2026-12-14']))
+    out = indicators.apply_realtime_price(df, 104.5, market_date='20261215')
+    assert len(out) == 3
+    assert out.iloc[-1]['close'] == 104.5
+    assert out.iloc[-1]['date'] == '20261215'
+
+
+def test_apply_realtime_price_upcasts_int64_ohlc_for_fractional_price():
+    """int64 OHLC 프레임에 소수 실시간가를 반영할 때 pandas 3 TypeError 없이 제자리 갱신된다."""
+    df = pd.DataFrame({
+        'date': ['20261213', '20261214'],
+        'open': [100, 101], 'high': [105, 106], 'low': [99, 100],
+        'close': [102, 103], 'volume': [1000, 1100],
+    })
+    out = indicators.apply_realtime_price(df, 107.5)
+    assert out is df
+    assert df.iloc[-1]['close'] == 107.5
+    assert df.iloc[-1]['high'] == 107.5
+    assert df.iloc[-1]['low'] == 100.0

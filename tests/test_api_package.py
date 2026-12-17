@@ -145,3 +145,46 @@ def test_no_name_is_owned_by_two_layers_with_different_values():
 def test_public_entry_points_stay_on_the_package(name):
     """분해 전 호출부가 쓰던 이름은 그대로 api 에서 보여야 한다."""
     assert hasattr(api, name), f"api.{name} 이 사라졌다"
+
+
+def test_monkeypatch_setattr_undo_preserves_submodule_attribute():
+    """pytest 9.2+ monkeypatch.setattr(api, name, v) 의 undo 가 서브모듈 속성을 지우지 않는다.
+
+    _ApiPackage 가 데이터 디스크립터를 두지 않으면 pytest 9.2+ 는 api.__dict__ 부재를 보고
+    oldval=NOTSET 으로 저장한 뒤 undo 때 delattr 을 불러 api.auth.call_api 를 영구 삭제했다.
+    """
+    orig = api.auth.call_api
+    mp = pytest.MonkeyPatch()
+    mp.setattr(api, "call_api", lambda *a, **k: "PATCHED")
+    assert api.call_api() == "PATCHED"
+    assert api.auth.call_api() == "PATCHED"
+    assert "call_api" not in vars(api)
+    mp.undo()
+    assert hasattr(api.auth, "call_api"), "monkeypatch.undo() 가 서브모듈 속성을 삭제했다"
+    assert api.auth.call_api is orig
+    assert api.call_api is orig
+
+
+def test_mock_patch_create_true_restores_instead_of_deleting():
+    """patch.object(api, name, ..., create=True) 종료 시 delattr 이 서브모듈 속성을 복원한다."""
+    orig = api.auth.get_real_access_token
+    with patch.object(api, "get_real_access_token", return_value="FAKE_TOK", create=True):
+        assert api.get_real_access_token() == "FAKE_TOK"
+        assert api.auth.get_real_access_token() == "FAKE_TOK"
+    assert hasattr(api.auth, "get_real_access_token"), "create=True 종료 시 서브모듈 속성이 사라졌다"
+    assert api.auth.get_real_access_token is orig
+
+
+def test_nested_monkeypatch_and_mock_patch_restore_shared_alias():
+    """monkeypatch 와 mock.patch 가 중첩되어도 다중 계층 별칭(datetime)이 역순으로 원복된다."""
+    orig_sessions = api.sessions.datetime
+    orig_toss = api.toss.datetime
+    marker1, marker2 = object(), object()
+    mp = pytest.MonkeyPatch()
+    mp.setattr(api, "datetime", marker1)
+    assert api.sessions.datetime is marker1 and api.toss.datetime is marker1
+    with patch.object(api, "datetime", marker2):
+        assert api.sessions.datetime is marker2 and api.toss.datetime is marker2
+    assert api.sessions.datetime is marker1 and api.toss.datetime is marker1
+    mp.undo()
+    assert api.sessions.datetime is orig_sessions and api.toss.datetime is orig_toss

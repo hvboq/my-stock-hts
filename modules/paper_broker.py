@@ -1016,8 +1016,10 @@ def reset(seed=None):
         #  기동한 자동매매가 예수금 0 으로 판단한다.
         try:
             with _db().transaction() as cur:
-                for tbl in ("paper_positions", "paper_fills", "paper_equity", "paper_state"):
-                    cur.execute(f"DELETE FROM {tbl}")
+                existing = {r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                for tbl in ("paper_positions", "paper_fills", "paper_equity", "paper_state", "paper_orders"):
+                    if tbl in existing:
+                        cur.execute(f"DELETE FROM {tbl}")
                 sql = "INSERT OR REPLACE INTO paper_state (key, value) VALUES (?, ?)"
                 cur.execute(sql, ('seed', json.dumps(seed)))
                 cur.execute(sql, ('cash', json.dumps(seed)))

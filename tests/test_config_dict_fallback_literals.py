@@ -174,7 +174,7 @@ def _same(a, b):
 def _all_hits():
     out = []
     for path in _repo_files():
-        rel = os.path.relpath(path, ROOT)
+        rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
         try:
             hits = _scan(path)
         except SyntaxError:

@@ -183,8 +183,9 @@ def evaluate_exit(inp: ExitInputs, rules: ExitRules) -> ExitDecision:
             and max_profit >= tp and pr <= max(tp - 3.0, 0.5)):
         return _sell(PROFIT_PRESERVE)
 
-    # 2) 가격 손절선
-    if sl_rate != 0 and pr <= sl_rate:
+    # 2) 가격 손절선 — sl_rate == 0 은 기본 손절 미사용 센티널이지만, 본전청산(BEP 0.0%)·이익보호가
+    #    손절선을 0.0% 로 끌어올린 경우는 활성 손절선이므로 건너뛰지 않는다.
+    if (sl_rate != 0 or is_bep or is_lock) and pr <= sl_rate:
         if is_lock:
             return _sell(PROFIT_LOCK)
         if is_bep:

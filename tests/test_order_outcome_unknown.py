@@ -261,12 +261,46 @@ def test_cancel_failure_is_left_to_the_next_cycle(monkeypatch):
     monkeypatch.setattr(api, '_paper_active', lambda: False)
     monkeypatch.setattr(api, '_prepare_account_params', lambda a, b: ("12345678", "01"))
     monkeypatch.setattr(api.config.session, 'is_toss', False, raising=False)
-    # NXT 미지원 종목(=KRX 직접 라우팅) 경로를 잰다. SOR 경로는 거래소 폴백이 따로 있어
-    #  예외를 그대로 올리며, 그건 _order_with_exchange_fallback 쪽 계약이다.
     monkeypatch.setattr(api, 'is_nxt_tradeable', lambda *a, **k: False)
 
     res = api.revise_cancel_order("domestic", "cancel", "0000111111", "005930", 10, 0, "02", "00")
     assert res['rt_cd'] == '1' and res['msg_cd'] == 'ORDER_UNKNOWN'
+
+
+def test_cancel_sor_path_also_converts_outcome_unknown_to_dict(monkeypatch):
+    """SOR 라우팅 종목의 정정·취소 응답 유실도 예외가 새지 않고 ORDER_UNKNOWN dict 를 돌려준다."""
+    monkeypatch.setattr(api, 'call_api',
+                        lambda *a, **k: (_ for _ in ()).throw(api.OrderOutcomeUnknown("ReadTimeout")))
+    monkeypatch.setattr(api, '_paper_active', lambda: False)
+    monkeypatch.setattr(api, '_prepare_account_params', lambda a, b: ("12345678", "01"))
+    monkeypatch.setattr(api.config.session, 'is_toss', False, raising=False)
+    monkeypatch.setattr(api, 'krx_after_window', lambda: False)
+    monkeypatch.setattr(api, 'is_nxt_tradeable', lambda *a, **k: True)
+
+    res = api.revise_cancel_order("domestic", "cancel", "0000111111", "005930", 10, 0, "02", "00")
+    assert res['rt_cd'] == '1' and res['msg_cd'] == 'ORDER_UNKNOWN'
+
+
+def test_revise_cancel_krx_after_window_uses_krx_directly_without_poisoning_nxt_cache(monkeypatch):
+    """KRX 애프터마켓(16:00~20:00) 정정·취소는 SOR 대신 KRX 로 직행해 _NXT_REJECTED_CACHE 를 오염시키지 않는다."""
+    sent = []
+
+    def fake_call_api(url_path, market, category, action, data=None, **kw):
+        sent.append(dict(data or {}))
+        return {'rt_cd': '0', 'output': {'ODNO': '00009999'}}
+
+    api.instruments._NXT_REJECTED_CACHE.discard("005930")
+    monkeypatch.setattr(api, 'call_api', fake_call_api)
+    monkeypatch.setattr(api, '_paper_active', lambda: False)
+    monkeypatch.setattr(api, '_prepare_account_params', lambda a, b: ("12345678", "01"))
+    monkeypatch.setattr(api.config.session, 'is_toss', False, raising=False)
+    monkeypatch.setattr(api, 'krx_after_window', lambda: True)
+    monkeypatch.setattr(api, 'is_nxt_tradeable', lambda *a, **k: True)
+
+    res = api.revise_cancel_order("domestic", "cancel", "0000111111", "005930", 10, 0, "02", "00")
+    assert res['rt_cd'] == '0'
+    assert [d['EXCG_ID_DVSN_CD'] for d in sent] == ["KRX"]
+    assert "005930" not in api.instruments._NXT_REJECTED_CACHE
 
 
 # ─────────────────────────────────────────────

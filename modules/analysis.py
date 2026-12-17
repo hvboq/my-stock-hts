@@ -659,6 +659,9 @@ def _overlay_gold_quote(df, quote):
     hit = out.index[out['date'] == day]
     if len(hit):
         i = hit[-1]
+        for _col in ('high', 'low', 'close'):
+            if _col in out.columns and pd.api.types.is_integer_dtype(out[_col].dtype):
+                out[_col] = out[_col].astype(float)
         out.loc[i, 'high'] = max(float(out.loc[i, 'high']), price)
         out.loc[i, 'low'] = min(float(out.loc[i, 'low']), price)
         out.loc[i, 'close'] = price

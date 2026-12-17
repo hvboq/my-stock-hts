@@ -132,16 +132,32 @@ def apply_realtime_price(df, price, market_date=None):
         md_str = str(market_date)
         if last_str < md_str:
             new_row = df.iloc[-1].copy()
-            # 날짜 컬럼 dtype을 기존과 일치시켜(문자열↔Timestamp) 혼합타입 정렬오류 방지
-            new_row['date'] = pd.Timestamp(md_str) if hasattr(last_val, 'strftime') else md_str
+            # 날짜 컬럼 dtype·시간대를 기존과 일치시켜(문자열↔Timestamp, tz-naive↔tz-aware) 혼합타입 정렬오류 방지
+            if hasattr(last_val, 'strftime'):
+                tz = getattr(last_val, 'tz', None) or getattr(last_val, 'tzinfo', None)
+                new_row['date'] = pd.Timestamp(md_str, tz=tz) if tz is not None else pd.Timestamp(md_str)
+            else:
+                new_row['date'] = md_str
             for col in ('open', 'high', 'low', 'close'):
                 if col in df.columns:
+                    if pd.api.types.is_integer_dtype(df[col].dtype) and not p.is_integer():
+                        df[col] = df[col].astype(float)
                     new_row[col] = p
             if 'volume' in df.columns:
                 new_row['volume'] = 0
-            df.loc[df.index.max() + 1] = new_row
+            if pd.api.types.is_integer_dtype(df.index):
+                new_idx = df.index.max() + 1
+            elif isinstance(df.index, pd.DatetimeIndex):
+                idx_tz = df.index.tz
+                new_idx = pd.Timestamp(md_str, tz=idx_tz) if idx_tz is not None else pd.Timestamp(md_str)
+            else:
+                new_idx = len(df)
+            df.loc[new_idx] = new_row
             return df
 
+    for col_name in ('close', 'high', 'low'):
+        if pd.api.types.is_integer_dtype(df[col_name].dtype) and not p.is_integer():
+            df[col_name] = df[col_name].astype(float)
     df.iloc[-1, ci] = p
     if p > float(df.iloc[-1, hi]): df.iloc[-1, hi] = p
     if p < float(df.iloc[-1, lo]): df.iloc[-1, lo] = p

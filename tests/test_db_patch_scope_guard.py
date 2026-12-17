@@ -141,7 +141,10 @@ def test_patch_object_really_removes_the_attribute():
 
 
 def test_monkeypatch_really_leaves_the_attribute(monkeypatch):
-    """반대쪽 근거 — monkeypatch 는 남긴다. 이 성질이 바뀌면 이 가드는 불필요해진다."""
+    """반대쪽 근거 — pytest < 9.2 에서는 monkeypatch 가 잔재를 남긴다(requirements-dev 는 >=8.0 허용)."""
+    if getattr(pytest, "version_tuple", (0, 0)) >= (9, 2):
+        pytest.skip("pytest 9.2+ 에서는 monkeypatch.undo() 가 인스턴스 잔재를 제거한다(구버전 호환용 가드 유지)")
+
     class _C:
         def m(self):
             return "real"

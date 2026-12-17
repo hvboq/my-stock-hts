@@ -452,13 +452,22 @@ def revise_cancel_order(market, action, org_no, code, qty, price, type_cd, ord_d
         qty_all_yn = "Y" if qty == 0 else "N" # 0이면 전량으로 간주 (호출부 로직에 따름)
         data = {"CANO": cano, "ACNT_PRDT_CD": acnt, "KRX_FWDG_ORD_ORGNO": "", "ORGN_ODNO": org_no, "ORD_DVSN": after_market_ord_dvsn(ord_dvsn), "RVSE_CNCL_DVSN_CD": type_cd, "ORD_QTY": str(qty), "ORD_UNPR": str(price), "QTY_ALL_ORD_YN": qty_all_yn}
         
-        # [추가] 거래소 코드 적용 (NXT 미지원 종목은 KRX, place_order와 동일)
-        data["EXCG_ID_DVSN_CD"] = "SOR" if _api().is_nxt_tradeable(code) else "KRX"
+        # [추가] 거래소 코드 적용 (KRX 애프터마켓은 KRX 직행, 그 외 NXT 미지원 종목은 KRX — place_order와 동일)
+        if _api().krx_after_window():
+            data["EXCG_ID_DVSN_CD"] = "KRX"
+        else:
+            data["EXCG_ID_DVSN_CD"] = "SOR" if _api().is_nxt_tradeable(code) else "KRX"
         # 주문과 같은 이유로 거부될 수 있다. 취소가 막히면 미체결이 계속 자리를 차지한다.
         if data["EXCG_ID_DVSN_CD"] == "SOR":
-            return _require_odno_rc(
-                _order_with_exchange_fallback(url_path, market, category, action, data, code=code),
-                action, code, org_no)
+            try:
+                return _require_odno_rc(
+                    _order_with_exchange_fallback(url_path, market, category, action, data, code=code),
+                    action, code, org_no)
+            except _api().OrderOutcomeUnknown as e:
+                logger.warning(f"[ORDER_UNKNOWN] 정정/취소 응답 없음 — 재전송하지 않습니다. "
+                               f"다음 주기에 미체결로 다시 잡힙니다: {code} 원주문 {org_no} / {e}")
+                return {'rt_cd': '1', 'msg_cd': 'ORDER_UNKNOWN',
+                        'msg1': f'정정/취소 결과 불명(응답 유실): {e}', 'output': {}}
     else: # overseas
         # [Fix] 해외 주문 정정/취소 시 거래소 코드 보정
         trade_excd = exchange_code

@@ -40,11 +40,13 @@ def _git_ignored(paths):
     if not paths:
         return set()
     try:
-        r = subprocess.run(["git", "check-ignore", "--stdin"], cwd=ROOT, input="\n".join(paths),
-                           capture_output=True, text=True, timeout=10)
+        # Windows text=True 는 stdin 에 CRLF(\r\n)를 넣어 git check-ignore 가 '\r' 을 경로 일부로 읽는다.
+        r = subprocess.run(["git", "check-ignore", "--stdin"], cwd=ROOT,
+                           input=("\n".join(paths) + "\n").encode("utf-8"),
+                           capture_output=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return set()
-    return set(r.stdout.split())
+    return set(r.stdout.decode("utf-8", errors="replace").splitlines())
 
 
 @pytest.mark.parametrize("readme", READMES)
@@ -66,7 +68,7 @@ def test_every_source_module_is_in_the_tree(readme):
     missing = []
     for base in SOURCE_DIRS:
         for dirpath, _, files in os.walk(os.path.join(ROOT, base)):
-            rel_dir = os.path.relpath(dirpath, ROOT)
+            rel_dir = os.path.relpath(dirpath, ROOT).replace(os.sep, "/")
             if "__pycache__" in rel_dir or rel_dir in UNLISTED_DIRS:
                 continue
             for fn in files:

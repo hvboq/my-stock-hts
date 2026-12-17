@@ -1013,7 +1013,7 @@ def run_portfolio(dfs, status, dates, initial_capital=10_000_000, slots=4,
 
         only = exit_intraday_only if only_override == "__keep__" else only_override
         cands = []
-        if sl_rate != 0 and only != "ts":
+        if (sl_rate != 0 or is_bep or is_lock) and only != "ts":
             r = ("이익보호" if is_lock
                  else "본전청산" if is_bep
                  else ("ATR손절" if (use_atr and atr_applied) else "손절"))

@@ -1004,9 +1004,12 @@ def _process_index_worker(name, ticker, df_daily, df_intraday):
             
             # [수정] 프록시 추정값은 지표 연산에서 철저히 배제 (원본 차트 가격 유지)
             if not math.isnan(chart_calc_price) and chart_calc_price > 0 and not is_proxy_yield:
-                df_calc.iloc[-1, df_calc.columns.get_loc('close')] = chart_calc_price
-                if chart_calc_price > df_calc.iloc[-1]['high']: df_calc.iloc[-1, df_calc.columns.get_loc('high')] = chart_calc_price
-                if chart_calc_price < df_calc.iloc[-1]['low']: df_calc.iloc[-1, df_calc.columns.get_loc('low')] = chart_calc_price
+                for _col in ('close', 'high', 'low'):
+                    if pd.api.types.is_integer_dtype(df_calc[_col].dtype):
+                        df_calc[_col] = df_calc[_col].astype(float)
+                df_calc.iloc[-1, df_calc.columns.get_loc('close')] = float(chart_calc_price)
+                if chart_calc_price > df_calc.iloc[-1]['high']: df_calc.iloc[-1, df_calc.columns.get_loc('high')] = float(chart_calc_price)
+                if chart_calc_price < df_calc.iloc[-1]['low']: df_calc.iloc[-1, df_calc.columns.get_loc('low')] = float(chart_calc_price)
             
             ind = indicators.calculate_indicators(df_calc)
             
@@ -1225,7 +1228,9 @@ def _process_index_worker(name, ticker, df_daily, df_intraday):
 
                 if not target_df.empty and eval_price:
                     live_df = target_df.copy()
-                    live_df.iloc[-1, live_df.columns.get_loc('close')] = eval_price
+                    if pd.api.types.is_integer_dtype(live_df['close'].dtype):
+                        live_df['close'] = live_df['close'].astype(float)
+                    live_df.iloc[-1, live_df.columns.get_loc('close')] = float(eval_price)
                     regime_state = analysis.classify_regime_from_df(live_df)['regime']
 
                 # [수정] name 대신 display_name에 색을 입힌다 — 코스피200선물의 'F/CM' 접미사 유지

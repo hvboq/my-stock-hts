@@ -312,7 +312,7 @@ def format_exit_levels(buy_price, sl_rate=None, label=None, ts=None,
         return ""
 
     parts = []
-    if sl_rate is not None and sl_rate != 0:
+    if sl_rate is not None and (sl_rate != 0 or label in ('본전', '이익보호')):
         parts.append(f"{label or '손절'}:{sl_rate:+.1f}%({_p(buy_price * (1 + sl_rate / 100))})")
 
     act = cb = None
@@ -1701,6 +1701,9 @@ class OrderManager:
         #  시점에 트레일링 최고가·반익절 기록을 정리한다. 접수 시점에 지우면 주문이 미체결
         #  취소될 때 포지션은 남는데 앵커만 리셋되어 샹들리에 TS가 느슨해지는 문제가 있었다.
         self.sell_cleanup_odnos = {}
+        # send_order 반환 전(0.5s 대기·check_now)에 먼저 종결된 주문의 상태 기억(상한 256건).
+        # selling.py 가 반환 직후 defer_sell_cleanup 을 부를 때 이미 FILLED 면 즉시 정리한다.
+        self._recently_settled_odnos = {}
         # [안전장치] 미체결 취소 연속 실패 횟수 {odno: count}. 취소가 계속 실패하면 pending이
         #  풀리지 않아 그 종목의 매도·손절 판정이 무기한 건너뛰어진다 — 자동 복구가 안 되는
         #  상태라 한도를 넘기면 운영자에게 알린다. 취소 성공 시 항목을 지운다.
@@ -1741,6 +1744,33 @@ class OrderManager:
         with self._lock:
             return list((self.pending_orders.get(code) or {}).keys())
 
+    def _cleanup_full_sell(self, cleanup_code):
+        """전량 매도 체결 확정 후 트레일링 앵커·반익절 이력을 정리한다."""
+        try:
+            self.trader.half_tp_cache.discard(cleanup_code)
+            db_manager.db.delete_half_tp(cleanup_code)
+            db_manager.db.delete_trailing_stop(cleanup_code)
+            with self.trader._lock:
+                self.trader.trailing_stop_cache.pop(cleanup_code, None)
+            self.trader.log(f"[TrailingStop] 전량 매도 체결 확정 → 감시 기록 정리: {cleanup_code}")
+        except Exception as e:
+            self.trader.log(f"[TrailingStop] 매도 체결 후 기록 정리 실패: {e}")
+
+    def defer_sell_cleanup(self, code, odno):
+        """전량 매도 앵커 정리를 체결 확정 시점으로 유예한다.
+
+        send_order 반환 전(대기·즉시 체결 감시)에 이미 종결된 경합에서도
+        FILLED 면 즉시 정리하고, CANCELED/REJECTED 면 누수 없이 넘어간다.
+        """
+        key = str(odno)
+        with self._lock:
+            settled = self._recently_settled_odnos.pop(key, None)
+            if settled is None:
+                self.sell_cleanup_odnos[key] = code
+                return
+            if settled == OrderStatus.FILLED:
+                self._cleanup_full_sell(code)
+
     def update_order_status(self, code, odno, status):
         """주문 상태 업데이트"""
         with self._lock:
@@ -1758,16 +1788,14 @@ class OrderManager:
 
                         # [Fix] 전량 매도 앵커 정리는 체결 확정 시에만 수행 (취소/거부 시 앵커 보존)
                         cleanup_code = self.sell_cleanup_odnos.pop(str(odno), None)
-                        if cleanup_code and status == OrderStatus.FILLED:
-                            try:
-                                self.trader.half_tp_cache.discard(cleanup_code)
-                                db_manager.db.delete_half_tp(cleanup_code)
-                                db_manager.db.delete_trailing_stop(cleanup_code)
-                                with self.trader._lock:
-                                    self.trader.trailing_stop_cache.pop(cleanup_code, None)
-                                self.trader.log(f"[TrailingStop] 전량 매도 체결 확정 → 감시 기록 정리: {cleanup_code}")
-                            except Exception as e:
-                                self.trader.log(f"[TrailingStop] 매도 체결 후 기록 정리 실패: {e}")
+                        if cleanup_code:
+                            if status == OrderStatus.FILLED:
+                                self._cleanup_full_sell(cleanup_code)
+                        else:
+                            # defer_sell_cleanup 보다 체결 확정이 먼저 도착한 경합 대비
+                            self._recently_settled_odnos[str(odno)] = status
+                            if len(self._recently_settled_odnos) > 256:
+                                self._recently_settled_odnos.pop(next(iter(self._recently_settled_odnos)))
                         
                         # 체결 완료 시 지연 후 보유 종목 리스트 갱신 출력
                         if status == OrderStatus.FILLED:

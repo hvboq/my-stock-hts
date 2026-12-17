@@ -343,6 +343,11 @@ class TraderBuyingMixin:
                 self.log(f"피라미딩 중단: {name} - 주문 접수 여부를 확인하지 못했습니다 ({e}). "
                          f"선점한 리스크 예산과 증액 횟수를 그대로 둡니다.")
                 return
+            except Exception:
+                if reserved_heat:
+                    with self._lock:
+                        self.portfolio_heat_amt -= add_risk  # 발주 실패 예외 시 선점분 반납
+                raise
             if not odno and reserved_heat:
                 with self._lock:
                     self.portfolio_heat_amt -= add_risk  # 주문 실패 시 선점분 반납
