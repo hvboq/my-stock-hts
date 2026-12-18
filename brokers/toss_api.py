@@ -288,8 +288,26 @@ def _request(method, path, group, params=None, json_body=None, account=True, ret
 
         # Rate limit
         if res.status_code == 429:
-            retry_after = res.headers.get("Retry-After") or res.headers.get("X-RateLimit-Reset")
-            wait = float(retry_after) if (retry_after and str(retry_after).isdigit()) else 1.0
+            retry_after = res.headers.get("Retry-After")
+            reset_hdr = res.headers.get("X-RateLimit-Reset")
+            wait = 1.0
+            if retry_after is not None:
+                try:
+                    wait = float(retry_after)
+                except (TypeError, ValueError):
+                    wait = 1.0
+            elif reset_hdr is not None:
+                try:
+                    val = float(reset_hdr)
+                    if val > 1e12:
+                        wait = val / 1000.0 - time.time()
+                    elif val > 1e9:
+                        wait = val - time.time()
+                    else:
+                        wait = val
+                except (TypeError, ValueError):
+                    wait = 1.0
+            wait = max(0.0, min(wait, 60.0))
             # 해당 그룹에 쿨다운을 적용해 후속 호출이 자동으로 양보하도록 한다.
             _note_rate_limited(group, wait)
             if attempt < retries:

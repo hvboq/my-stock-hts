@@ -2013,14 +2013,15 @@ class OrderManager:
                 _pkg().ConclusionMonitor().check_now()
                 
                 if type_str == "buy":
-                    init_price = float(price)
+                    init_price = float(price or 0)
                     if init_price <= 0:
-                        init_price = api.get_current_price(code, is_overseas=False)
+                        init_price = float(api.get_current_price(code, is_overseas=False) or 0)
                     
                     if init_price > 0:
                         db_manager.db.update_highest_price(code, init_price)
                         with self.trader._lock:
-                            self.trader.trailing_stop_cache[code] = init_price
+                            prev_high = float(self.trader.trailing_stop_cache.get(code) or 0)
+                            self.trader.trailing_stop_cache[code] = max(prev_high, init_price)
                         self.trader.log(f"[TrailingStop] 감시 시작가 설정: {name} {init_price:,.0f}원")
                 
                 return odno

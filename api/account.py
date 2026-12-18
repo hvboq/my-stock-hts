@@ -251,8 +251,6 @@ def _replay_entry_date(rows, current_qty=None, window_start=None):
       None이면 구간 시작을 0으로 가정한다(DB 재생과 동일).
     """
     rows = sorted([r for r in (rows or []) if r and len(r) == 3], key=lambda r: r[0])
-    if not rows:
-        return None
 
     net = sum(q if is_buy else -q for _, is_buy, q in rows)
     try:

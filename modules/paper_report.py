@@ -606,6 +606,13 @@ def _show_equity_curve():
                      no_wrap=(col == "매매"))
     rows = curve[-40:]
     prev_total, held = None, 0
+    first_row_date = rows[0]["date"]
+    for d in sorted(ledger):
+        if d < first_row_date:
+            held = ledger[d].get("holdings", held)
+    for e in curve[:-40]:
+        peak = max(peak, e["total"])
+        prev_total = e["total"]
     for e in rows:
         peak = max(peak, e["total"])
         dd = (e["total"] - peak) / peak * 100 if peak else 0.0

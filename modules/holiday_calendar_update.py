@@ -82,7 +82,7 @@ def calendar_snapshot(horizon_days=HORIZON_DAYS, today=None):
     from api import market_calendar
     today = today or datetime.now().date()
     end = today + timedelta(days=horizon_days)
-    years = sorted({today.year, end.year})
+    years = list(range(today.year, end.year + 1))
     cals = {"KR": holidays.KR(years=years), "US": holidays.US(years=years, observed=True)}
     for mic, spec in market_calendar.EXCHANGE_CALENDARS.items():
         try:

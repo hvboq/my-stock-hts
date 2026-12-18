@@ -551,6 +551,8 @@ def get_deposit_balance(cano=None, acnt_prdt_cd=None, skip_balance_check=False, 
     cano, acnt_prdt_cd = _api()._prepare_account_params(cano, acnt_prdt_cd)
     res = {"deposit": 0, "foreign_deposit": 0, "withdraw": 0, "d2_deposit": 0, "order_possible": 0, "d2_real": 0}
     success = False # [추가] 조회 성공 여부 플래그
+    order_possible_known = False
+    withdraw_known = False
 
     # [수정] 실전투자: 주문가능금액(get_deposit)과 계좌잔고(get_foreign_deposit) 모두 조회하여 병합
     # 1. 주문가능금액 조회 (주문가능금액, 출금가능금액)
@@ -571,12 +573,22 @@ def get_deposit_balance(cano=None, acnt_prdt_cd=None, skip_balance_check=False, 
         #   실측: nrcvb_buy_amt='0', ord_psbl_amt='9,000,000' → 매수여력 9,000,000원.
         #   값이 **읽혔으면** 그것이 답이다. 폴백은 필드가 없을 때만이다.
         _nrcvb = _api().safe_float(out.get('nrcvb_buy_amt'), default=None)
-        res['order_possible'] = (int(_nrcvb) if _nrcvb is not None
-                                 else _api().safe_int(out.get('ord_psbl_amt')))
+        _ord_psbl = _api().safe_float(out.get('ord_psbl_amt'), default=None)
+        if _nrcvb is not None:
+            res['order_possible'] = int(_nrcvb)
+            order_possible_known = True
+        elif _ord_psbl is not None:
+            res['order_possible'] = int(_ord_psbl)
+            order_possible_known = True
+        else:
+            res['order_possible'] = 0
         logger.info(f"[API] 주문가능금액 조회 성공: {res['order_possible']:,}원 (TR_ID: TTTC8908R)")
-        res['withdraw'] = _api().safe_int(out.get('ord_psbl_cash')) # 출금가능은 현금 기준
-        # 예수금 정보가 없을 경우 주문가능현금으로 대체
-        res['deposit'] = _api().safe_int(out.get('ord_psbl_cash'))
+        _ord_cash = _api().safe_float(out.get('ord_psbl_cash'), default=None)
+        if _ord_cash is not None:
+            res['withdraw'] = int(_ord_cash) # 출금가능은 현금 기준
+            # 예수금 정보가 없을 경우 주문가능현금으로 대체
+            res['deposit'] = int(_ord_cash)
+            withdraw_known = True
         success = True
     else:
         logger.warning(f"[API] 주문가능금액 조회 실패: {data_order.get('msg1')} (Code: {data_order.get('msg_cd')})")
@@ -590,11 +602,11 @@ def get_deposit_balance(cano=None, acnt_prdt_cd=None, skip_balance_check=False, 
         res['d2_real'] = int(_api().safe_float(summary.get('prvs_rcdl_excc_amt'), default=0.0)) # D+2 가수도 (우선)
             
         # [추가] Fallback: 주문가능금액 조회 실패 시 D+2 가수도 사용
-        if res['order_possible'] == 0:
+        if not order_possible_known and res['order_possible'] == 0:
             res['order_possible'] = res['d2_real']
             
         # [추가] Fallback: 출금가능금액 조회 실패 시 예수금 사용
-        if res['withdraw'] == 0:
+        if not withdraw_known and res['withdraw'] == 0:
             res['withdraw'] = res['deposit']
                 
         success = True
