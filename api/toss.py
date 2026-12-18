@@ -1608,7 +1608,7 @@ def _toss_today_closed_orders():
             orders = _fetch(use_range=False)
         except toss_api.TossApiError as e2:
             logger.error(f"[Toss] 당일 체결이력 조회 실패: {e2}")
-            orders = []
+            return None
 
     # 오늘(KST) filledAt(없으면 orderedAt) 기준으로 한 번 더 필터(방어)
     todays = []
@@ -1914,6 +1914,9 @@ def _toss_history_item(o, overseas, name_map):
 def _toss_today_history(overseas):
     """KIS get_today_history / get_overseas_today_history 토스 어댑터."""
     orders = _toss_today_closed_orders()
+    if orders is None:
+        key = 'output' if overseas else 'output1'
+        return {'rt_cd': '1', 'msg_cd': 'TOSS_ERR', 'msg1': '토스 당일 체결이력 조회 실패', key: []}
     want_krw = not overseas
     picked = [o for o in orders if (o.get('currency') == 'KRW') == want_krw]
     name_map = _toss_name_map([o.get('symbol') for o in picked])

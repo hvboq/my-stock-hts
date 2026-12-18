@@ -669,8 +669,8 @@ def send_order(order_type):
                 else:
                     max_qty = api.fetch_buyable_quantity(stock_code, int(curr_price))
                     
-                # [추가] API가 매수 가능 수량을 0으로 반환하거나 실패한 경우, 로컬 예수금 데이터로 Fallback 계산
-                if max_qty <= 0:
+                # [추가] API가 매수 가능 수량을 0으로 반환하거나 실패한 경우, 로컬 예수금 데이터로 Fallback 계산 (국내 KRW 전용)
+                if max_qty <= 0 and not is_overseas:
                     dep_res = api.get_deposit_balance(target_cano, target_acnt, skip_balance_check=True)
                     if dep_res:
                         ord_psbl_amt = dep_res.get('order_possible', 0)
@@ -1169,7 +1169,8 @@ def send_order(order_type):
                         db_manager.db.update_highest_price(stock_code, init_price)
                         # AutoTrader 캐시도 갱신 (실행 중일 경우)
                         with trader._lock:
-                            trader.trailing_stop_cache[stock_code] = init_price
+                            prev_high = float(trader.trailing_stop_cache.get(stock_code) or 0)
+                            trader.trailing_stop_cache[stock_code] = max(prev_high, init_price)
                         config.console.print(f"[dim green]트레일링 스탑 감시 시작가 설정: {init_price:,.0f}원[/dim green]")
                 
                 # 체결 감시 및 미체결 조회

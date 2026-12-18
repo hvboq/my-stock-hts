@@ -177,8 +177,9 @@ class SystemScheduler:
         except ValueError:
             target = datetime.strptime("0820", "%H%M")
         # 발송 창을 3시간으로 잡는다 — 낮에 켠 인스턴스가 한밤중에 '오늘 일정'을 쏘지 않도록
-        end = (target + timedelta(hours=3)).time()
-        if not (target.time() <= now.time() <= end):
+        start_dt = now.replace(hour=target.hour, minute=target.minute, second=0, microsecond=0)
+        end_dt = start_dt + timedelta(hours=3)
+        if not (start_dt <= now <= end_dt):
             return
 
         self._last_calendar_attempt = now
@@ -296,11 +297,11 @@ class SystemScheduler:
             return
 
         try:
-            target_dt = datetime.strptime(target_time_str, "%H%M").time()
-            now_time = now.time()
-            end_dt = (datetime.combine(datetime.today(), target_dt) + timedelta(hours=1)).time()
+            target_t = datetime.strptime(target_time_str, "%H%M").time()
+            start_dt = now.replace(hour=target_t.hour, minute=target_t.minute, second=0, microsecond=0)
+            end_dt = start_dt + timedelta(hours=1)
 
-            if not (target_dt <= now_time <= end_dt):
+            if not (start_dt <= now <= end_dt):
                 return
             self._last_briefing_attempt = now
             if now.weekday() >= 5:

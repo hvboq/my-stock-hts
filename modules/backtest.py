@@ -1017,7 +1017,8 @@ def simulate_strategy(sim_df, prev_row_init, initial_capital, buy_score_limit, b
                     add_price = utils.adjust_to_tick(raw_add_price, is_overseas)
                     if add_price > 0:
                         # 예수금 한도 내 증액 — 신규 매수와 같이 매수 수수료까지 감당할 수량으로 잡는다
-                        add_qty = min(add_qty, int(balance / (add_price * (1 + config.BUY_FEE_RATE))))
+                        buy_fee_rate = config.OVERSEAS_BUY_FEE_RATE if is_overseas else config.BUY_FEE_RATE
+                        add_qty = min(add_qty, int(balance / (add_price * (1 + buy_fee_rate))))
                     if add_price > 0 and add_qty >= 1:
                         # 증액분 손절률: 증액 시점 ATR로 재계산 (가중평균 손절선에 반영)
                         atr_sl_rate = 0.0
@@ -1118,7 +1119,8 @@ def simulate_strategy(sim_df, prev_row_init, initial_capital, buy_score_limit, b
 
             # [비용] 매수 수수료까지 감당할 수 있는 수량으로 잡는다. 수수료를 빼지 않고
             #  수량을 정하면 balance가 음수로 내려가 복리 계산이 어긋난다.
-            buy_qty = int(invest_amt / (buy_price * (1 + config.BUY_FEE_RATE)))
+            buy_fee_rate = config.OVERSEAS_BUY_FEE_RATE if is_overseas else config.BUY_FEE_RATE
+            buy_qty = int(invest_amt / (buy_price * (1 + buy_fee_rate)))
             
             if buy_qty > 0:
                 cost = buy_qty * buy_price

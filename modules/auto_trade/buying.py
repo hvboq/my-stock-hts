@@ -1551,27 +1551,27 @@ class TraderBuyingMixin:
             #   메모리 캐시를 pop 하므로) **재기동해야** 드러난다: DB 의 옛 고점이 실려
             #   와 샹들리에 TS 가 '고점 대비 폭락'으로 읽고 즉시 시장가 청산을 때린다.
             #   진입을 한 주기 미루는 것은 되돌릴 수 있고, 그 청산은 되돌릴 수 없다.
-            if not db_manager.db.delete_trailing_stop(cand['code']):
-                self.log(f"매수 보류: {cand['name']} - 이전 포지션의 트레일링 고점을 "
-                         f"지우지 못했습니다(재기동 시 그 고점을 물려받아 즉시 청산될 수 "
-                         f"있습니다). 다음 주기에 다시 시도합니다.")
-                if new_risk_amt > 0:
-                    with self._lock:
-                        self.portfolio_heat_amt -= new_risk_amt   # 선점분 반납
-                continue
-            if not db_manager.db.delete_half_tp(cand['code']):
-                #  이쪽은 방향이 다르다 — 남아 있으면 '이미 반익절함'으로 읽혀 반익절·
-                #  익절 분기를 거를 뿐, 없는 매도를 만들지는 않는다. 진입은 진행하고
-                #  사실만 남긴다.
-                self.log(f"[반익절] {cand['name']} 이전 기록을 지우지 못했습니다 — "
-                         f"재기동하면 이 포지션이 '이미 반익절함'으로 읽힐 수 있습니다.")
-            with self._lock:
-                self.trailing_stop_cache.pop(cand['code'], None)
-
-            self.log(f"매수 실행: {cand['name']} - {reason}")
-
-            # [수정] 매수 시 사유와 점수, 그리고 지정가 가격을 DB 저장을 위해 전달
             try:
+                if not db_manager.db.delete_trailing_stop(cand['code']):
+                    self.log(f"매수 보류: {cand['name']} - 이전 포지션의 트레일링 고점을 "
+                             f"지우지 못했습니다(재기동 시 그 고점을 물려받아 즉시 청산될 수 "
+                             f"있습니다). 다음 주기에 다시 시도합니다.")
+                    if new_risk_amt > 0:
+                        with self._lock:
+                            self.portfolio_heat_amt -= new_risk_amt   # 선점분 반납
+                    continue
+                if not db_manager.db.delete_half_tp(cand['code']):
+                    #  이쪽은 방향이 다르다 — 남아 있으면 '이미 반익절함'으로 읽혀 반익절·
+                    #  익절 분기를 거를 뿐, 없는 매도를 만들지는 않는다. 진입은 진행하고
+                    #  사실만 남긴다.
+                    self.log(f"[반익절] {cand['name']} 이전 기록을 지우지 못했습니다 — "
+                             f"재기동하면 이 포지션이 '이미 반익절함'으로 읽힐 수 있습니다.")
+                with self._lock:
+                    self.trailing_stop_cache.pop(cand['code'], None)
+
+                self.log(f"매수 실행: {cand['name']} - {reason}")
+
+                # [수정] 매수 시 사유와 점수, 그리고 지정가 가격을 DB 저장을 위해 전달
                 odno = self.order_manager.send_order(cand['code'], qty, "buy", name=cand['name'], reason=reason, score=cand['score'], price=order_price, rule=cand.get('rule'), stop_loss_rate=sl_rate)
             except _pkg().OrderOutcomeUnclear as e:
                 #  [Fix 2026-09-08] 접수 여부를 모른다 — **선점분을 반납하지 않는다.**
@@ -1584,6 +1584,11 @@ class TraderBuyingMixin:
                 self.log(f"매수 중단: {cand['name']} - 주문 접수 여부를 확인하지 못했습니다 "
                          f"({e}). 선점한 리스크 예산은 남겨 두고 이번 주기의 매수를 멈춥니다.")
                 break
+            except Exception:
+                if new_risk_amt > 0:
+                    with self._lock:
+                        self.portfolio_heat_amt -= new_risk_amt   # 예외 시 선점분 반납
+                raise
             if not odno and new_risk_amt > 0:
                 with self._lock:
                     self.portfolio_heat_amt -= new_risk_amt   # 주문 실패 시 선점분 반납

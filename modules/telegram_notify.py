@@ -173,13 +173,7 @@ def send_telegram_message(message, reply_markup=None, is_urgent=False, sync=Fals
     clean_message = re.sub(r'^#{1,6}\s*', '', clean_message, flags=re.MULTILINE)
     clean_message = re.sub(r'^[-*_]{3,}\s*$', '', clean_message, flags=re.MULTILINE)
 
-    # [추가] 마크다운 링크 복원 (HTML <a> 태그로 변환)
-    for token, (text, url) in link_map.items():
-        # 텍스트 부분도 이스케이프 처리
-        safe_text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        clean_message = clean_message.replace(token, f'<a href="{url}">{safe_text}</a>')
-
-    # [수정] 종목 코드에 링크 자동 적용 (네이버 증권)
+    # [수정] 종목 코드에 링크 자동 적용 (네이버 증권) — 마크다운 링크 토큰 복원 전에 수행해야 중첩 <a> 태그를 피한다
     # 패턴: 괄호 안의 6자리 숫자/영문(국내) 또는 영문 대문자(해외) -> 예: (005930), (0080G0), (AAPL)
     def add_stock_link(match):
         code = match.group(1)
@@ -216,6 +210,13 @@ def send_telegram_message(message, reply_markup=None, is_urgent=False, sync=Fals
     
     clean_message = re.sub(r'\(([0-9A-Z]{6}|[A-Z]{1,5})\)', add_stock_link, clean_message)
 
+    # [추가] 마크다운 링크 복원 (HTML <a> 태그로 변환)
+    for token, (text, url) in link_map.items():
+        # 텍스트와 URL 속성 모두 HTML 이스케이프 처리
+        safe_text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        safe_url = url.replace("&", "&amp;").replace('"', "&quot;")
+        clean_message = clean_message.replace(token, f'<a href="{safe_url}">{safe_text}</a>')
+
     # [수정] 계좌 정보를 메시지 가장 마지막에 추가 (가독성을 위해 한 줄 공백 추가)
     final_msg = f"{clean_message.rstrip()}\n\n{account_info}"
 
@@ -232,16 +233,22 @@ def send_telegram_message(message, reply_markup=None, is_urgent=False, sync=Fals
         lines = final_msg.split('\n')
         current_chunk = ""
         for line in lines:
-            if len(current_chunk) + len(line) + 1 > MAX_LEN:
+            if len(line) > MAX_LEN:
                 if current_chunk:
                     msg_chunks.append(current_chunk.strip())
-                    current_chunk = line + "\n"
-                else:
+                    current_chunk = ""
+                while len(line) > MAX_LEN:
                     msg_chunks.append(line[:MAX_LEN])
-                    current_chunk = line[MAX_LEN:] + "\n"
+                    line = line[MAX_LEN:]
+                if line:
+                    current_chunk = line + "\n"
+            elif len(current_chunk) + len(line) + 1 > MAX_LEN:
+                if current_chunk:
+                    msg_chunks.append(current_chunk.strip())
+                current_chunk = line + "\n"
             else:
                 current_chunk += line + "\n"
-        if current_chunk:
+        if current_chunk.strip():
             msg_chunks.append(current_chunk.strip())
 
     def _send_task():

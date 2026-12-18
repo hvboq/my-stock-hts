@@ -348,6 +348,10 @@ class TraderLoopMixin:
                         self.last_log_date = current_date
                         self.initial_asset = 0
                         self.baseline_principal = 0  # [추가] 입금 감지 기준 원금도 당일 첫 측정 시 재산정되도록 리셋
+                        self.net_transfer_today = 0
+                        self._net_transfer_saved = 0
+                        self._pending_transfer_amt = 0
+                        self._pending_transfer_count = 0
 
                         # [안전장치] 일일 손실 한도는 '당일 시작 자산' 기준이므로, 기준이 재측정되는
                         #  날짜 변경 시점에 방어 모드(신규 매수 중단)도 함께 해제한다.

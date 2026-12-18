@@ -28,8 +28,8 @@ def is_overseas_code(code):
     [SSOT] 같은 한 줄이 여러 모듈에 흩어져 있었다. 판정이 갈리면 해외 종목의 가격 표기
     (달러/원)와 거래일 귀속이 모듈마다 달라진다 — 값이 그럴듯해서 눈에 잘 안 띈다.
     """
-    code = (code or '').strip()
-    return not (len(code) == 6 and code.isdigit())
+    code = (code or '').strip().upper()
+    return not (len(code) == 6 and code.isascii() and code[0].isdigit() and code.isalnum())
 
 
 # 6자리 숫자가 아니면서도 **원화로 값이 매겨지는** 코드들. is_overseas_code 는 '시세 소스와
@@ -677,7 +677,7 @@ def select_stock_for_chart():
         parts = raw_input.split()
         code = parts[-1].upper()
         guessed_name = " ".join(parts[:-1])
-        is_overseas = not (code.isdigit() or (len(code) == 6 and code.startswith('0')))
+        is_overseas = is_overseas_code(code)
         
         import api      # 지연 임포트 — core 는 상위 계층을 import 시점에 끌어오지 않는다
         name = guessed_name if guessed_name else api.get_stock_name_by_code(code, is_overseas)
